@@ -616,7 +616,7 @@ func _draw() -> void:
 			_draw_wall(Vector2(ROOM_W, y), Vector2(ROOM_W, y + 1), 10, wall.darkened(0.45) if not _has_door(Vector2i.RIGHT) or y != ROOM_H / 2 else locked)
 
 	for pp in popups:  # textos flotantes (daño, PARRY, PERFECTA)
-		var rise := (0.8 - pp.life) * 30.0
+		var rise: float = (0.8 - pp.life) * 30.0
 		draw_string(ThemeDB.fallback_font, iso(pp.pos) - Vector2(20, 44 + rise), pp.text, HORIZONTAL_ALIGNMENT_CENTER, 40, 9, pp.color)
 
 	_draw_minimap()
