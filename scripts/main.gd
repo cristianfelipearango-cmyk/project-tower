@@ -34,6 +34,7 @@ var dash_dir := Vector2.RIGHT
 var last_dir := Vector2(1, 1).normalized()
 var z := 0.0              # altura sobre el suelo en píxeles (salto / levitar)
 var vz := 0.0
+var fly_locked := false   # al agotar el maná hay que soltar Espacio para volver a levitar
 
 
 func _ready() -> void:
@@ -134,13 +135,18 @@ func _update_abilities(delta: float) -> void:
 		if dash_recharge >= Stats.DASH_RECHARGE:
 			dashes_left += 1
 			dash_recharge = 0.0
-	# Levitar (magia) gasta maná; en el suelo se recupera.
-	if build.can_fly and Input.is_physical_key_pressed(KEY_SPACE) and mana > 0.0:
+	# Levitar (magia) gasta maná; al agotarse cae. El maná solo se recupera en el suelo.
+	var holding := Input.is_physical_key_pressed(KEY_SPACE)
+	if not holding:
+		fly_locked = false
+	if build.can_fly and holding and not fly_locked:
 		mana = maxf(0.0, mana - Stats.MANA_DRAIN * delta)
+		fly_locked = mana == 0.0
 		z = move_toward(z, Stats.FLY_HEIGHT, 120.0 * delta)
 		vz = 0.0
 		return
-	mana = minf(build.max_mana, mana + Stats.MANA_REGEN * delta)
+	if z == 0.0:
+		mana = minf(build.max_mana, mana + Stats.MANA_REGEN * delta)
 	# Salto (velocidad) y caída
 	vz -= Stats.GRAVITY * delta
 	z = maxf(0.0, z + vz * delta)
