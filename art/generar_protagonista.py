@@ -132,6 +132,10 @@ def make(variant):
         for y in range(10, 47): put(g, [(27, y)], 'W')
         put(g, [(27, 4), (26, 5), (27, 5), (28, 5), (26, 6), (27, 6), (28, 6), (27, 7)], 'Z')
         put(g, [(26, 6), (27, 7)], 'z'); put(g, [(28, 5)], 'u')
+    return g, pal
+
+
+def render(g, pal):
     g = outline(g)
     img = Image.new('RGBA', (W, H), (0, 0, 0, 0))
     for y in range(H):
@@ -139,18 +143,78 @@ def make(variant):
             if g[y][x] != '.': img.putpixel((x, y), pal[g[y][x]] + (255,))
     return img
 
+def move(g, sel, dx, dy):
+    """Mueve los píxeles que cumplen sel(x, y, c) en (dx, dy)."""
+    out = [row[:] for row in g]
+    moved = []
+    for y in range(H):
+        for x in range(W):
+            if g[y][x] != '.' and sel(x, y, g[y][x]):
+                moved.append((x + dx, y + dy, g[y][x])); out[y][x] = '.'
+    for x, y, c in moved:
+        if 0 <= x < W and 0 <= y < H: out[y][x] = c
+    return out
+
+LEGS = set('PpFf')
+def upper(x, y, c): return y < 37 and not (x >= 25 and y >= 9)        # todo menos piernas y bastón
+def left_leg(x, y, c): return y >= 37 and x <= 15 and c in LEGS
+def right_leg(x, y, c): return y >= 37 and x >= 16 and c in LEGS
+def left_arm(x, y, c): return 26 <= y <= 39 and x <= 11 and c not in LEGS
+def right_arm(x, y, c): return 26 <= y <= 39 and 20 <= x <= 24 and c not in LEGS
+def hem(x, y, c): return y >= 41 and c not in LEGS and x < 25
+
+# Orden de cuadros en la tira (lo usa scripts/main.gd):
+# 0-1 quieto, 2-5 caminar, 6 salto, 7 dash, 8-9 levitar
+def frames(g):
+    f = []
+    f.append(g)
+    f.append(move(g, upper, 0, 1))                                      # respira, hombros caídos
+    for i in range(4):                                                  # caminar
+        h = g
+        if i == 0: h = move(move(h, left_leg, 0, -2), right_arm, 0, -1)
+        if i == 2: h = move(move(h, right_leg, 0, -2), left_arm, 0, -1)
+        if i in (1, 3): h = move(h, upper, 0, 1)
+        f.append(h)
+    j = move(move(g, left_leg, 0, -3), right_leg, 0, -3)                # salto: piernas recogidas
+    j = move(move(j, left_arm, 0, -2), right_arm, 0, -2)
+    f.append(j)
+    d = g                                                               # dash: inclinado hacia delante
+    for y0, dx in ((0, 2), (14, 1)):
+        d = move(d, lambda x, y, c, y0=y0, y1=(14 if y0 == 0 else 30): y0 <= y < y1 and not (x >= 25 and y >= 9), dx, 0)
+    f.append(d)
+    f.append(move(g, hem, -1, 0))                                       # levitar: el borde ondea
+    f.append(move(g, hem, 1, 0))
+    return f
+
 names = ['base', 'velocidad', 'fuerza', 'defensa', 'magia']
 labels = ['Base', 'Velocidad', 'Fuerza', 'Defensa', 'Magia']
-sprites = {n: make(n) for n in names}
-for n, im in sprites.items(): im.save(f'{OUT}/protagonista_{n}.png')
-SC = 8; SW, SH = W * SC, H * SC
-sheet = Image.new('RGB', (len(names) * (SW + 30) + 30, SH + 90), (34, 30, 42))
-d = ImageDraw.Draw(sheet)
-font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', 26)
-for i, n in enumerate(names):
-    x = 30 + i * (SW + 30)
-    d.rectangle([x, 30, x + SW, 30 + SH], fill=(52, 48, 62))
-    big = sprites[n].resize((SW, SH), Image.NEAREST); sheet.paste(big, (x, 30), big)
-    tw = d.textlength(labels[i], font=font); d.text((x + (SW - tw) / 2, SH + 45), labels[i], fill=(235, 230, 240), font=font)
-sheet.save(f'{OUT}/protagonista_preview.png')
+strips = {}
+for n in names:
+    g, pal = make(n)
+    imgs = [render(fr, pal) for fr in frames(g)]
+    strip = Image.new('RGBA', (W * len(imgs), H), (0, 0, 0, 0))
+    for i, im in enumerate(imgs): strip.paste(im, (i * W, 0))
+    strip.save(f'{OUT}/protagonista_{n}.png')
+    strips[n] = imgs
+
+# Vista previa animada: cada clase en fila, mostrando quieto, caminar, salto/levitar y dash.
+SC = 6; SW, SH = W * SC, H * SC
+seq = [0, 0, 1, 1] * 2 + [2, 3, 4, 5] * 3 + [6, 6, 6] + [7, 7, 7]
+font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', 22)
+gif = []
+for t, fi in enumerate(seq):
+    sheet = Image.new('RGB', (len(names) * (SW + 24) + 24, SH + 80), (34, 30, 42))
+    d = ImageDraw.Draw(sheet)
+    for i, n in enumerate(names):
+        idx = fi
+        if n == 'magia' and fi == 6: idx = 8 + (t % 2)                  # magia levita en vez de saltar
+        x = 24 + i * (SW + 24)
+        d.rectangle([x, 20, x + SW, 20 + SH], fill=(52, 48, 62))
+        big = strips[n][idx].resize((SW, SH), Image.NEAREST); sheet.paste(big, (x, 20), big)
+        tw = d.textlength(labels[i], font=font); d.text((x + (SW - tw) / 2, SH + 35), labels[i], fill=(235, 230, 240), font=font)
+    state = {0: 'quieto', 1: 'quieto', 2: 'caminar', 3: 'caminar', 4: 'caminar', 5: 'caminar', 6: 'saltar / levitar', 7: 'dash'}[fi]
+    d.text((24, SH + 58), state, fill=(170, 165, 185), font=font)
+    gif.append(sheet)
+durations = [400 if f in (0, 1) else 130 if f in (2, 3, 4, 5) else 300 for f in seq]
+gif[0].save(f'{OUT}/protagonista_animado.gif', save_all=True, append_images=gif[1:], duration=durations, loop=0)
 print('ok')

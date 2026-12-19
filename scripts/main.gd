@@ -12,6 +12,15 @@ const SPRITES := {
 	"defensa": preload("res://art/protagonista_defensa.png"),
 	"magia": preload("res://art/protagonista_magia.png"),
 }
+# Cada sprite es una tira de cuadros de 32x48 (ver art/generar_protagonista.py).
+const FRAME_SIZE := Vector2(32, 48)
+const ANIMS := {
+	"quieto": {"frames": [0, 1], "fps": 2.0},
+	"caminar": {"frames": [2, 3, 4, 5], "fps": 8.0},
+	"salto": {"frames": [6], "fps": 1.0},
+	"dash": {"frames": [7], "fps": 1.0},
+	"levitar": {"frames": [8, 9], "fps": 5.0},
+}
 
 const TILE_W := 64.0
 const TILE_H := 32.0
@@ -40,6 +49,10 @@ var dash_dir := Vector2.RIGHT
 var last_dir := Vector2(1, 1).normalized()
 var z := 0.0              # altura sobre el suelo en píxeles (salto / levitar)
 var vz := 0.0
+var anim_time := 0.0
+var moving := false
+var flying := false
+var facing_left := false
 var fly_locked := false   # al agotar el maná hay que soltar Espacio para volver a levitar
 
 
@@ -119,7 +132,11 @@ func _process(delta: float) -> void:
 			int(Input.is_physical_key_pressed(KEY_S)) - int(Input.is_physical_key_pressed(KEY_W))).normalized()
 	# El input es en pantalla; lo pasamos a la cuadrícula para que "arriba" se vea arriba.
 	var grid_dir := Vector2(input.x / TILE_W + input.y / TILE_H, input.y / TILE_H - input.x / TILE_W)
-	if grid_dir != Vector2.ZERO:
+	anim_time += delta
+	moving = grid_dir != Vector2.ZERO
+	if input.x != 0.0:
+		facing_left = input.x < 0.0
+	if moving:
 		last_dir = grid_dir.normalized()
 		player += last_dir * input.length() * build.speed * delta
 	_update_abilities(delta)
@@ -146,7 +163,8 @@ func _update_abilities(delta: float) -> void:
 	var holding := Input.is_physical_key_pressed(KEY_SPACE)
 	if not holding:
 		fly_locked = false
-	if build.can_fly and holding and not fly_locked:
+	flying = build.can_fly and holding and not fly_locked
+	if flying:
 		mana = maxf(0.0, mana - Stats.MANA_DRAIN * delta)
 		fly_locked = mana == 0.0
 		z = move_toward(z, Stats.FLY_HEIGHT, 120.0 * delta)
@@ -226,9 +244,11 @@ func _draw() -> void:
 		if o.kind == "player":
 			var shrink := 1.0 / (1.0 + z / 40.0)  # la sombra se achica al subir
 			draw_colored_polygon(_ellipse(iso(o.pos), 12 * shrink, 6 * shrink), Color(0, 0, 0, 0.35))
-			var tex: Texture2D = SPRITES[build_name]
-			# Los pies del sprite (32x48) quedan sobre la posición del jugador.
-			draw_texture(tex, iso(o.pos) - Vector2(tex.get_width() / 2.0, tex.get_height() - 2) - Vector2(0, z))
+			var feet := iso(o.pos) - Vector2(0, z)
+			if dash_left_time > 0.0:  # estela del dash
+				for i in [2, 1]:
+					_draw_hero(feet - iso(dash_dir * 0.35 * i), Color(1, 1, 1, 0.25))
+			_draw_hero(feet, Color.WHITE)
 		else:
 			for i in 3:
 				_draw_prism(o.pos + Vector2(0.2, 0.2) * (1 - i), 0.6 - i * 0.15, 10 + i * 10, Color(0.75, 0.75, 0.8))
@@ -242,6 +262,27 @@ func _draw() -> void:
 			_draw_wall(Vector2(ROOM_W, y), Vector2(ROOM_W, y + 1), 10, wall.darkened(0.45))
 
 	_draw_minimap()
+
+
+func _anim_name() -> String:
+	if dash_left_time > 0.0:
+		return "dash"
+	if flying or (build.can_fly and z > 0.0):
+		return "levitar"
+	if z > 0.0:
+		return "salto"
+	return "caminar" if moving else "quieto"
+
+
+# Dibuja el cuadro actual con los pies en `feet`; se voltea al mirar a la izquierda.
+func _draw_hero(feet: Vector2, tint: Color) -> void:
+	var anim: Dictionary = ANIMS[_anim_name()]
+	var frames: Array = anim.frames
+	var frame: int = frames[int(anim_time * anim.fps) % frames.size()]
+	var src := Rect2(Vector2(frame * FRAME_SIZE.x, 0), FRAME_SIZE)
+	draw_set_transform(feet, 0.0, Vector2(-1 if facing_left else 1, 1))
+	draw_texture_rect_region(SPRITES[build_name], Rect2(Vector2(-FRAME_SIZE.x / 2, 2 - FRAME_SIZE.y), FRAME_SIZE), src, tint)
+	draw_set_transform(Vector2.ZERO)
 
 
 func _quad(a: Vector2, b: Vector2, c: Vector2, d: Vector2) -> PackedVector2Array:
