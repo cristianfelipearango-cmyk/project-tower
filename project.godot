@@ -1,0 +1,20 @@
+; Archivo de proyecto de Godot 4.
+
+config_version=5
+
+[application]
+
+config/name="Tower"
+config/description="Sube una torre de 100 pisos."
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.3")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+
+[rendering]
+
+environment/defaults/default_clear_color=Color(0.07, 0.06, 0.1, 1)
