@@ -22,3 +22,5 @@ const GRAVITY := 900.0
 const FLY_HEIGHT := 40.0      # píxeles
 const MANA_DRAIN := 30.0      # maná por segundo levitando
 const MANA_REGEN := 10.0      # maná por segundo en el suelo
+const MOMENTUM_TIME := 4.0    # segundos moviéndose sin recibir daño para llegar al impulso máximo (velocidad)
+const MOMENTUM_BONUS := 0.8   # con impulso máximo se mueve un 80% más rápido
