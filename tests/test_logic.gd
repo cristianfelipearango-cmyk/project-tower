@@ -3,6 +3,7 @@ extends SceneTree
 
 const FloorRules = preload("res://scripts/floor_rules.gd")
 const Dungeon = preload("res://scripts/dungeon.gd")
+const Stats = preload("res://scripts/stats.gd")
 
 
 func _init() -> void:
@@ -20,5 +21,13 @@ func _init() -> void:
 		assert(d.rooms.size() == 12)
 		assert(d.exit != d.start)
 		assert(Dungeon._distances(d.rooms, d.start).size() == 12)  # todo conectado
+	var b := Stats.BUILDS
+	assert(b.velocidad.speed > b.fuerza.speed and b.fuerza.speed > b.defensa.speed)
+	assert(b.velocidad.damage < b.fuerza.damage)
+	assert(b.defensa.max_hp > b.fuerza.max_hp and b.defensa.dashes < b.fuerza.dashes)
+	assert(b.velocidad.dashes > b.fuerza.dashes)
+	for n in Stats.ORDER:
+		assert(b[n].can_jump == (n == "velocidad"))
+		assert(b[n].can_fly == (n == "magia"))
 	print("OK: todas las pruebas pasaron")
 	quit()
