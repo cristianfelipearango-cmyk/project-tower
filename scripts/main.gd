@@ -1,0 +1,199 @@
+# Prototipo: un piso isométrico de salas aleatorias. Se ve una sala a la vez (como Isaac).
+# Muévete con WASD o flechas. Cruza las puertas. Pisa la escalera para subir.
+extends Node2D
+
+const FloorRules = preload("res://scripts/floor_rules.gd")
+const Dungeon = preload("res://scripts/dungeon.gd")
+
+const TILE_W := 64.0
+const TILE_H := 32.0
+const ROOM_W := 11        # casillas de la sala en x
+const ROOM_H := 9         # casillas de la sala en y
+const WALL_H := 48.0      # alto de las paredes en píxeles, da la sensación 3D
+const SPEED := 5.0        # casillas por segundo
+const MARGIN := 0.3
+
+var rng := RandomNumberGenerator.new()
+var floor_num := 1
+var dungeon := {}
+var room := Vector2i.ZERO
+var player := Vector2(ROOM_W / 2.0, ROOM_H / 2.0)
+var hud := Label.new()
+
+
+func _ready() -> void:
+	rng.randomize()
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	hud.position = Vector2(16, 16)
+	hud.add_theme_font_size_override("font_size", 20)
+	layer.add_child(hud)
+	_new_floor()
+
+
+func _new_floor() -> void:
+	dungeon = Dungeon.generate(rng, mini(6 + floor_num / 5, 20))
+	_enter_room(dungeon.start, Vector2(ROOM_W / 2.0, ROOM_H / 2.0))
+
+
+func _enter_room(cell: Vector2i, at: Vector2) -> void:
+	room = cell
+	player = at
+	dungeon.rooms[room].visited = true
+	_update_hud()
+
+
+func _update_hud() -> void:
+	var types := FloorRules.types_for(floor_num)
+	var text := "Piso %d / %d" % [floor_num, FloorRules.TOTAL_FLOORS]
+	if types.size() > 1:
+		text += "   CHOQUE PENDIENTE: " + ", ".join(PackedStringArray(types))
+	elif types.size() == 1:
+		text += "   Especial: " + types[0]
+	hud.text = text + "\nWASD / flechas para moverte"
+
+
+func _process(delta: float) -> void:
+	var input := Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
+	if input == Vector2.ZERO:
+		input = Vector2(
+			int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A)),
+			int(Input.is_physical_key_pressed(KEY_S)) - int(Input.is_physical_key_pressed(KEY_W))).normalized()
+	# El input es en pantalla; lo pasamos a la cuadrícula para que "arriba" se vea arriba.
+	var grid_dir := Vector2(input.x / TILE_W + input.y / TILE_H, input.y / TILE_H - input.x / TILE_W)
+	if grid_dir != Vector2.ZERO:
+		player += grid_dir.normalized() * input.length() * SPEED * delta
+	_handle_doors_and_walls()
+	_check_stairs()
+	position = get_viewport_rect().size / 2.0 - iso(Vector2(ROOM_W / 2.0, ROOM_H / 2.0))
+	queue_redraw()
+
+
+func _handle_doors_and_walls() -> void:
+	var in_door_x := absf(player.x - ROOM_W / 2.0) < 0.7
+	var in_door_y := absf(player.y - ROOM_H / 2.0) < 0.7
+	if player.y < 0 and in_door_x and _has_door(Vector2i.UP):
+		_enter_room(room + Vector2i.UP, Vector2(player.x, ROOM_H - 0.6))
+	elif player.y > ROOM_H and in_door_x and _has_door(Vector2i.DOWN):
+		_enter_room(room + Vector2i.DOWN, Vector2(player.x, 0.6))
+	elif player.x < 0 and in_door_y and _has_door(Vector2i.LEFT):
+		_enter_room(room + Vector2i.LEFT, Vector2(ROOM_W - 0.6, player.y))
+	elif player.x > ROOM_W and in_door_y and _has_door(Vector2i.RIGHT):
+		_enter_room(room + Vector2i.RIGHT, Vector2(0.6, player.y))
+	# Dentro del hueco de una puerta se puede pasar el borde; si no, choca con la pared.
+	var min_y := -1.0 if in_door_x and _has_door(Vector2i.UP) else MARGIN
+	var max_y := ROOM_H + 1.0 if in_door_x and _has_door(Vector2i.DOWN) else ROOM_H - MARGIN
+	var min_x := -1.0 if in_door_y and _has_door(Vector2i.LEFT) else MARGIN
+	var max_x := ROOM_W + 1.0 if in_door_y and _has_door(Vector2i.RIGHT) else ROOM_W - MARGIN
+	player = Vector2(clampf(player.x, min_x, max_x), clampf(player.y, min_y, max_y))
+
+
+func _check_stairs() -> void:
+	if room == dungeon.exit and player.distance_to(Vector2(ROOM_W / 2.0, ROOM_H / 2.0)) < 0.8:
+		floor_num = mini(floor_num + 1, FloorRules.TOTAL_FLOORS)
+		_new_floor()
+
+
+func _has_door(dir: Vector2i) -> bool:
+	return dungeon.rooms.has(room + dir)
+
+
+# Casilla de la cuadrícula -> píxel en pantalla (isométrico 2:1).
+func iso(p: Vector2) -> Vector2:
+	return Vector2((p.x - p.y) * TILE_W / 2.0, (p.x + p.y) * TILE_H / 2.0)
+
+
+func _draw() -> void:
+	var rtype: String = dungeon.rooms[room].type
+	var special := not FloorRules.types_for(floor_num).is_empty()
+	var base := Color(0.32, 0.3, 0.38)
+	if rtype == "exit":
+		base = Color(0.5, 0.22, 0.22) if special else Color(0.25, 0.38, 0.3)
+
+	# Suelo
+	for x in ROOM_W:
+		for y in ROOM_H:
+			var c := base.lightened(0.06) if (x + y) % 2 == 0 else base
+			draw_colored_polygon(_quad(Vector2(x, y), Vector2(x + 1, y), Vector2(x + 1, y + 1), Vector2(x, y + 1)), c)
+
+	# Paredes del fondo (altas) con huecos de puerta
+	var wall := Color(0.45, 0.42, 0.55)
+	for x in ROOM_W:
+		if not (_has_door(Vector2i.UP) and x == ROOM_W / 2):
+			_draw_wall(Vector2(x, 0), Vector2(x + 1, 0), WALL_H, wall)
+	for y in ROOM_H:
+		if not (_has_door(Vector2i.LEFT) and y == ROOM_H / 2):
+			_draw_wall(Vector2(0, y + 1), Vector2(0, y), WALL_H, wall.darkened(0.2))
+
+	# Objetos ordenados por profundidad (x + y), como un Y-sort
+	var objects := [{"pos": player, "kind": "player"}]
+	if rtype == "exit":
+		objects.append({"pos": Vector2(ROOM_W / 2.0, ROOM_H / 2.0), "kind": "stairs"})
+	objects.sort_custom(func(a, b): return a.pos.x + a.pos.y < b.pos.x + b.pos.y)
+	for o in objects:
+		if o.kind == "player":
+			draw_colored_polygon(_ellipse(iso(o.pos), 12, 6), Color(0, 0, 0, 0.35))
+			_draw_prism(o.pos, 0.25, 40, Color(0.95, 0.75, 0.3))
+		else:
+			for i in 3:
+				_draw_prism(o.pos + Vector2(0.2, 0.2) * (1 - i), 0.6 - i * 0.15, 10 + i * 10, Color(0.75, 0.75, 0.8))
+
+	# Paredes del frente (bajas, para no tapar al jugador)
+	for x in ROOM_W:
+		if not (_has_door(Vector2i.DOWN) and x == ROOM_W / 2):
+			_draw_wall(Vector2(x, ROOM_H), Vector2(x + 1, ROOM_H), 10, wall.darkened(0.35))
+	for y in ROOM_H:
+		if not (_has_door(Vector2i.RIGHT) and y == ROOM_H / 2):
+			_draw_wall(Vector2(ROOM_W, y), Vector2(ROOM_W, y + 1), 10, wall.darkened(0.45))
+
+	_draw_minimap()
+
+
+func _quad(a: Vector2, b: Vector2, c: Vector2, d: Vector2) -> PackedVector2Array:
+	return PackedVector2Array([iso(a), iso(b), iso(c), iso(d)])
+
+
+func _draw_wall(a: Vector2, b: Vector2, h: float, color: Color) -> void:
+	var up := Vector2(0, -h)
+	draw_colored_polygon(PackedVector2Array([iso(a), iso(b), iso(b) + up, iso(a) + up]), color)
+
+
+# Caja vista en isométrico: dos caras laterales y la tapa.
+func _draw_prism(center: Vector2, half: float, h: float, color: Color) -> void:
+	var up := Vector2(0, -h)
+	var l := iso(center + Vector2(-half, half))
+	var f := iso(center + Vector2(half, half))
+	var r := iso(center + Vector2(half, -half))
+	var back := iso(center + Vector2(-half, -half))
+	draw_colored_polygon(PackedVector2Array([l, f, f + up, l + up]), color.darkened(0.25))
+	draw_colored_polygon(PackedVector2Array([f, r, r + up, f + up]), color.darkened(0.45))
+	draw_colored_polygon(PackedVector2Array([back + up, r + up, f + up, l + up]), color)
+
+
+func _ellipse(c: Vector2, rx: float, ry: float) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in 16:
+		var a := TAU * i / 16.0
+		pts.append(c + Vector2(cos(a) * rx, sin(a) * ry))
+	return pts
+
+
+func _draw_minimap() -> void:
+	draw_set_transform(-position)  # coordenadas de pantalla
+	var size := 14.0
+	var origin := Vector2(get_viewport_rect().size.x - 120, 80)
+	for cell in dungeon.rooms:
+		var r: Dictionary = dungeon.rooms[cell]
+		var seen: bool = r.visited
+		for d in Dungeon.DIRS:  # salas vecinas de una visitada se ven en gris
+			if dungeon.rooms.has(cell + d) and dungeon.rooms[cell + d].visited:
+				seen = true
+		if not seen:
+			continue
+		var col := Color(0.6, 0.6, 0.65) if r.visited else Color(0.3, 0.3, 0.35)
+		if cell == dungeon.exit and r.visited:
+			col = Color(0.9, 0.4, 0.4)
+		if cell == room:
+			col = Color(1, 0.85, 0.4)
+		draw_rect(Rect2(origin + Vector2(cell) * (size + 3), Vector2(size, size)), col)
+	draw_set_transform(Vector2.ZERO)
