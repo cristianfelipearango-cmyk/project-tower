@@ -21,7 +21,7 @@ Juego para PC de subir una torre de 100 pisos. 2D con vista isométrica y explor
 
 - `scripts/dungeon.gd`: genera cada piso como una cuadrícula de salas conectadas (estilo Isaac). La salida es la sala más lejana del inicio.
 - `scripts/floor_rules.gd`: reglas de pisos especiales como datos: ciudad cada 10, miniboss cada 9, boss cada 15.
-- `art/`: sprites del protagonista, uno por clase y uno base sin clase. Cada uno es una tira de 10 cuadros de 32x48: 0-1 quieto, 2-5 caminar, 6 salto, 7 dash, 8-9 levitar. Se pueden retocar en LibreSprite. `generar_protagonista.py` los vuelve a crear desde cero.
+- `art/`: sprites del protagonista, uno por clase y uno base sin clase. Cada hoja tiene 5 filas (abajo, abajo-lado, lado, arriba-lado, arriba; las otras 3 direcciones son espejo) y 19 cuadros de 32x48: 0-3 quieto, 4-9 caminar, 10-12 salto, 13-14 dash, 15-18 levitar. `generar_protagonista.py` las vuelve a crear.
 - `scripts/stats.gd`: los cuatro estilos con sus números (velocidad, daño, vida, dashes, maná). Cambia ahí los valores para balancear.
 - `scripts/main.gd`: dibuja la sala en isométrico, mueve al personaje y cambia de sala por las puertas. Minimapa arriba a la derecha.
 - `tests/test_logic.gd`: autoprueba. Ejecuta `godot --headless --path . -s res://tests/test_logic.gd`.

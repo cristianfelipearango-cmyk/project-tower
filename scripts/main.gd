@@ -12,15 +12,18 @@ const SPRITES := {
 	"defensa": preload("res://art/protagonista_defensa.png"),
 	"magia": preload("res://art/protagonista_magia.png"),
 }
-# Cada sprite es una tira de cuadros de 32x48 (ver art/generar_protagonista.py).
+# Cada sprite es una hoja de cuadros de 32x48 (ver art/generar_protagonista.py):
+# filas = vistas mirando a la derecha, columnas = cuadros de animación.
 const FRAME_SIZE := Vector2(32, 48)
 const ANIMS := {
-	"quieto": {"frames": [0, 1], "fps": 2.0},
-	"caminar": {"frames": [2, 3, 4, 5], "fps": 8.0},
-	"salto": {"frames": [6], "fps": 1.0},
-	"dash": {"frames": [7], "fps": 1.0},
-	"levitar": {"frames": [8, 9], "fps": 5.0},
+	"quieto": {"frames": [0, 1, 2, 3], "fps": 3.0, "loop": true},
+	"caminar": {"frames": [4, 5, 6, 7, 8, 9], "fps": 10.0, "loop": true},
+	"salto": {"frames": [10, 11, 12], "fps": 6.0, "loop": false},
+	"dash": {"frames": [13, 14], "fps": 12.0, "loop": false},
+	"levitar": {"frames": [15, 16, 17, 18], "fps": 6.0, "loop": true},
 }
+# 8 direcciones en pantalla (0 = derecha, en sentido horario) -> [fila de la hoja, espejo]
+const DIR_ROWS := [[2, false], [1, false], [0, false], [1, true], [2, true], [3, true], [4, false], [3, false]]
 
 const TILE_W := 64.0
 const TILE_H := 32.0
@@ -52,7 +55,8 @@ var vz := 0.0
 var anim_time := 0.0
 var moving := false
 var flying := false
-var facing_left := false
+var facing := Vector2.DOWN  # última dirección en pantalla
+var anim_name := "quieto"
 var fly_locked := false   # al agotar el maná hay que soltar Espacio para volver a levitar
 
 
@@ -134,12 +138,16 @@ func _process(delta: float) -> void:
 	var grid_dir := Vector2(input.x / TILE_W + input.y / TILE_H, input.y / TILE_H - input.x / TILE_W)
 	anim_time += delta
 	moving = grid_dir != Vector2.ZERO
-	if input.x != 0.0:
-		facing_left = input.x < 0.0
+	if input != Vector2.ZERO:
+		facing = input
 	if moving:
 		last_dir = grid_dir.normalized()
 		player += last_dir * input.length() * build.speed * delta
 	_update_abilities(delta)
+	var new_anim := _anim_name()
+	if new_anim != anim_name:  # cada animación empieza desde su primer cuadro
+		anim_name = new_anim
+		anim_time = 0.0
 	_handle_doors_and_walls()
 	_check_stairs()
 	cam = cam.lerp(player, minf(1.0, 8.0 * delta))
@@ -274,13 +282,16 @@ func _anim_name() -> String:
 	return "caminar" if moving else "quieto"
 
 
-# Dibuja el cuadro actual con los pies en `feet`; se voltea al mirar a la izquierda.
+# Dibuja el cuadro actual con los pies en `feet`, mirando hacia `facing`.
 func _draw_hero(feet: Vector2, tint: Color) -> void:
-	var anim: Dictionary = ANIMS[_anim_name()]
+	var anim: Dictionary = ANIMS[anim_name]
 	var frames: Array = anim.frames
-	var frame: int = frames[int(anim_time * anim.fps) % frames.size()]
-	var src := Rect2(Vector2(frame * FRAME_SIZE.x, 0), FRAME_SIZE)
-	draw_set_transform(feet, 0.0, Vector2(-1 if facing_left else 1, 1))
+	var i := int(anim_time * anim.fps)
+	var frame: int = frames[i % frames.size()] if anim.loop else frames[mini(i, frames.size() - 1)]
+	var dir: int = posmod(roundi(facing.angle() / (PI / 4.0)), 8)
+	var row: int = DIR_ROWS[dir][0]
+	var src := Rect2(Vector2(frame, row) * FRAME_SIZE, FRAME_SIZE)
+	draw_set_transform(feet, 0.0, Vector2(-1 if DIR_ROWS[dir][1] else 1, 1))
 	draw_texture_rect_region(SPRITES[build_name], Rect2(Vector2(-FRAME_SIZE.x / 2, 2 - FRAME_SIZE.y), FRAME_SIZE), src, tint)
 	draw_set_transform(Vector2.ZERO)
 
