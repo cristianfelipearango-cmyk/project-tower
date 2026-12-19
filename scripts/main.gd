@@ -6,6 +6,12 @@ extends Node2D
 const FloorRules = preload("res://scripts/floor_rules.gd")
 const Dungeon = preload("res://scripts/dungeon.gd")
 const Stats = preload("res://scripts/stats.gd")
+const SPRITES := {
+	"velocidad": preload("res://art/protagonista_velocidad.png"),
+	"fuerza": preload("res://art/protagonista_fuerza.png"),
+	"defensa": preload("res://art/protagonista_defensa.png"),
+	"magia": preload("res://art/protagonista_magia.png"),
+}
 
 const TILE_W := 64.0
 const TILE_H := 32.0
@@ -39,6 +45,7 @@ var fly_locked := false   # al agotar el maná hay que soltar Espacio para volve
 
 func _ready() -> void:
 	rng.randomize()
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST  # pixel art nítido
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	hud.position = Vector2(16, 16)
@@ -219,7 +226,9 @@ func _draw() -> void:
 		if o.kind == "player":
 			var shrink := 1.0 / (1.0 + z / 40.0)  # la sombra se achica al subir
 			draw_colored_polygon(_ellipse(iso(o.pos), 12 * shrink, 6 * shrink), Color(0, 0, 0, 0.35))
-			_draw_prism(o.pos, 0.25, 40, build.color, z)
+			var tex: Texture2D = SPRITES[build_name]
+			# Los pies del sprite (32x48) quedan sobre la posición del jugador.
+			draw_texture(tex, iso(o.pos) - Vector2(tex.get_width() / 2.0, tex.get_height() - 2) - Vector2(0, z))
 		else:
 			for i in 3:
 				_draw_prism(o.pos + Vector2(0.2, 0.2) * (1 - i), 0.6 - i * 0.15, 10 + i * 10, Color(0.75, 0.75, 0.8))
