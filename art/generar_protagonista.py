@@ -163,7 +163,7 @@ def accessories(g, variant, view, pal):
             for y in range(32, 39): span(g, y, a - 1, b + 1, 'G'); put(g, [(a - 1, y)], 'e'); put(g, [(b + 1, y)], 'j')
             span(g, 32, a - 1, b + 1, 'j')
     elif variant == 'defensa':
-        pal.update({'C': (132, 142, 158), 'c': (96, 104, 118), 'g': (176, 186, 200), 'A': (196, 206, 218), 'a': (124, 132, 146), 'w': (236, 242, 248)})
+        pal.update({'C': (96, 112, 132), 'c': (70, 82, 100), 'g': (130, 150, 172), 'A': (150, 214, 236), 'a': (84, 150, 190), 'w': (240, 252, 255)})
         if side:
             span(g, 24, 14, 18, 'A'); span(g, 25, 13, 19, 'a')
             for y in range(26, 30): span(g, y, 13, 19, 'A'); put(g, [(13, y)], 'a'); put(g, [(19, y)], 'w')
@@ -185,10 +185,6 @@ def accessories(g, variant, view, pal):
         lo, hi = (11, 19) if side else (10, 21)
         for y in range(37, 46): span(g, y, lo, hi, 'C'); put(g, [(lo, y), (lo + 1, y)], 'c'); put(g, [(hi, y)], 'g')
         span(g, 45, lo, hi, 'Y')
-        sx = 20 if side else (4 if back else 27)
-        for y in range(10, 47): put(g, [(sx, y)], 'W')
-        put(g, [(sx, 4), (sx - 1, 5), (sx, 5), (sx + 1, 5), (sx - 1, 6), (sx, 6), (sx + 1, 6), (sx, 7)], 'Z')
-        put(g, [(sx - 1, 6), (sx, 7)], 'z'); put(g, [(sx + 1, 5)], 'u')
 
 def make(variant, view):
     g = blank(); pal = dict(PAL)
@@ -307,6 +303,107 @@ def render(g, pal):
             if g[y][x] != '.': img.putpixel((x, y), pal[g[y][x]] + (255,))
     return img
 
+# ---------- efectos de clase (se aplican a cada cuadro ya dibujado) ----------
+import random
+
+# Bastón de magia por cuadro: (desplazamiento vertical de la mano, inclinación de la punta)
+STAFF = {
+    'idle': [(0, 0), (1, 0), (1, 0), (0, 0)],
+    'walk': [(-2, 1), (-1, 1), (0, 0), (1, -1), (2, -1), (0, 0)],
+    'jump': [(2, 0), (-2, 0), (-3, 0)],
+    'dash': [(0, 4), (0, 5)],
+    'fly': [(-3, 0), (-4, 0), (-4, 0), (-3, 0)],
+}
+def staff_for(t):
+    for name, a, b in (('idle', 0, 4), ('walk', 4, 10), ('jump', 10, 13), ('dash', 13, 15), ('fly', 15, 19)):
+        if a <= t < b: return name, STAFF[name][t - a]
+
+def draw_staff(g, view, t):
+    name, (dy, tilt) = staff_for(t)
+    back = view in ('arriba', 'arriba_lado')
+    x0 = 18 if view == 'lado' else (7 if back else 24)
+    if back: tilt = -tilt
+    if view != 'lado' and back and name == 'walk': dy = -dy
+    bottom, top = min(47, 46 + dy), 10 + dy
+    for y in range(top, bottom + 1):
+        x = x0 + round(tilt * (bottom - y) / (bottom - top))
+        g[y][x] = 'W'
+    xt = x0 + tilt
+    put(g, [(xt, top - 4), (xt - 1, top - 3), (xt, top - 3), (xt + 1, top - 3), (xt - 1, top - 2), (xt, top - 2), (xt + 1, top - 2), (xt, top - 1)], 'Z')
+    put(g, [(xt - 1, top - 2), (xt, top - 1)], 'z'); put(g, [(xt + 1, top - 3)], 'u')
+    return (xt, top - 2), name
+
+def mask_of(img):
+    a = img.split()[3]; return {(x, y) for y in range(H) for x in range(W) if a.getpixel((x, y)) > 0}
+
+def ring(mask, r):
+    out = set()
+    for (x, y) in mask:
+        for dx in range(-r, r + 1):
+            for dy in range(-r, r + 1):
+                p = (x + dx, y + dy)
+                if 0 <= p[0] < W and 0 <= p[1] < H and p not in mask and abs(dx) + abs(dy) <= r: out.add(p)
+    return out
+
+def px(img, x, y, rgba):
+    if 0 <= x < W and 0 <= y < H:
+        base = Image.new('RGBA', (1, 1), rgba); img.alpha_composite(base, (x, y))
+
+def effects(n, view, t, sprite, orb=None, action='idle'):
+    back = Image.new('RGBA', (W, H), (0, 0, 0, 0)); front = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    rnd = random.Random(hash((n, view, t)) & 0xffff)
+    pulse = math.sin(t * 2 * math.pi / 4)
+    m = mask_of(sprite)
+    if n == 'fuerza':                                                   # aura roja leve que late
+        r1, r2 = ring(m, 1), ring(m, 2)
+        for (x, y) in r2 - r1: px(back, x, y, (255, 40, 30, int(35 + 20 * pulse)))
+        for (x, y) in r1: px(back, x, y, (255, 70, 40, int(80 + 35 * pulse)))
+        for k in range(3):                                              # brasas que suben
+            ex = [9, 22, 15][k]; ey = 34 - ((t * 3 + k * 7) % 22)
+            px(front, ex + (t + k) % 2, ey, (255, 140, 70, 210))
+    elif n == 'velocidad':                                              # rayos que chisporrotean
+        count = {'idle': 2, 'walk': 3, 'jump': 3, 'dash': 5, 'fly': 2}[action]
+        edge = sorted(ring(m, 2) - ring(m, 1))
+        for _ in range(count):
+            x, y = rnd.choice(edge)
+            dx = rnd.choice((-1, 1))
+            for step in range(rnd.randint(5, 8)):
+                for gx, gy in ((x - 1, y), (x + 1, y), (x, y - 1)): px(front, gx, gy, (90, 200, 255, 170))
+                px(front, x, y, (255, 246, 150, 255))
+                y += 1 if step % 2 == 0 else 0
+                x += dx if step % 2 else -dx * (step % 3 == 0)
+        if action in ('walk', 'dash'):                                  # chispas en los pies
+            for fx in (rnd.randint(10, 14), rnd.randint(17, 21)): px(front, fx, 46 - rnd.randint(0, 1), (255, 246, 150, 230))
+    elif n == 'defensa':                                                # cristales de diamante orbitando
+        for k in range(3):
+            a = t * 2 * math.pi / 9.5 + k * 2 * math.pi / 3
+            cx, cy = round(16 + 13 * math.cos(a)), round(30 + 4 * math.sin(a))
+            layer = front if math.sin(a) > 0 else back
+            shape = {(0, -3), (-1, -2), (0, -2), (1, -2), (-1, -1), (0, -1), (1, -1), (-1, 0), (0, 0), (1, 0), (-1, 1), (0, 1), (1, 1), (0, 2)}
+            for (dx, dy) in ring({(a + 5, b + 5) for a, b in shape}, 1): px(layer, cx + dx - 5, cy + dy - 5, (30, 60, 100, 255))
+            for (dx, dy) in shape: px(layer, cx + dx, cy + dy, (150, 222, 246, 255) if dx >= 0 else (100, 176, 220, 255))
+            px(layer, cx, cy - 2, (255, 255, 255, 255)); px(layer, cx + 1, cy - 1, (230, 250, 255, 255))
+        gx, gy = rnd.choice([(7, 27), (24, 27), (15, 31), (9, 28), (22, 28)])   # destello en la armadura
+        if view != 'lado': px(front, gx, gy, (255, 255, 255, 255))
+    elif n == 'magia' and orb:                                          # brillo del cristal del bastón
+        ox, oy = orb
+        big = action in ('fly', 'dash')
+        rad = 4 + (1 if big else 0) + (1 if pulse > 0 else 0)
+        for y in range(oy - rad, oy + rad + 1):
+            for x in range(ox - rad, ox + rad + 1):
+                d = math.hypot(x - ox, y - oy)
+                if d <= rad and (x, y) not in m: px(back, x, y, (140, 240, 255, int(160 * (1 - d / rad))))
+        for k in range(3 if big else 2):                                # chispas mágicas alrededor
+            a = t * 1.3 + k * 2.1
+            px(front, round(ox + (rad + 1) * math.cos(a)), round(oy + (rad + 1) * math.sin(a)), (220, 250, 255, 230))
+        if action == 'dash':                                            # disparo desde el bastón
+            for i in range(1, 6): px(front, ox + i * (1 if view != 'arriba' else 0), oy - (i if view == 'arriba' else 0), (180, 245, 255, 240 - i * 35))
+    out = back; out.alpha_composite(sprite); out.alpha_composite(front)
+    return out
+
+def action_of(t):
+    return staff_for(t)[0]
+
 NAMES = ['base', 'velocidad', 'fuerza', 'defensa', 'magia']
 LABELS = ['Base', 'Velocidad', 'Fuerza', 'Defensa', 'Magia']
 NFR = 19
@@ -318,7 +415,10 @@ for n in NAMES:
         fr = frames(g, v)
         assert len(fr) == NFR
         for c, fg in enumerate(fr):
-            sheet.paste(render(fg, pal), (c * W, r * H))
+            orb = None
+            if n == 'magia':
+                fg = [row[:] for row in fg]; orb, _ = draw_staff(fg, v, c)
+            sheet.paste(effects(n, v, c, render(fg, pal), orb, action_of(c)), (c * W, r * H))
     sheet.save(f'{OUT}/protagonista_{n}.png')
     sheets[n] = sheet
 
