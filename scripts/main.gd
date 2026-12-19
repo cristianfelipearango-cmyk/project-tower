@@ -1,17 +1,25 @@
 # Prototipo: un piso isométrico de salas aleatorias. Se ve una sala a la vez (como Isaac).
 # Muévete con WASD o flechas. Cruza las puertas. Pisa la escalera para subir.
+# 1-4 cambia de estilo (velocidad, fuerza, defensa, magia). Shift = dash. Espacio = saltar / levitar.
 extends Node2D
 
 const FloorRules = preload("res://scripts/floor_rules.gd")
 const Dungeon = preload("res://scripts/dungeon.gd")
+const Stats = preload("res://scripts/stats.gd")
+const SPRITES := {
+	"velocidad": preload("res://art/protagonista_velocidad.png"),
+	"fuerza": preload("res://art/protagonista_fuerza.png"),
+	"defensa": preload("res://art/protagonista_defensa.png"),
+	"magia": preload("res://art/protagonista_magia.png"),
+}
 
 const TILE_W := 64.0
 const TILE_H := 32.0
 const ROOM_W := 11        # casillas de la sala en x
 const ROOM_H := 9         # casillas de la sala en y
 const WALL_H := 48.0      # alto de las paredes en píxeles, da la sensación 3D
-const SPEED := 5.0        # casillas por segundo
 const MARGIN := 0.3
+const ZOOM := 2.0         # cámara más cerca; sigue al personaje
 
 var rng := RandomNumberGenerator.new()
 var floor_num := 1
@@ -19,16 +27,55 @@ var dungeon := {}
 var room := Vector2i.ZERO
 var player := Vector2(ROOM_W / 2.0, ROOM_H / 2.0)
 var hud := Label.new()
+var cam := Vector2(ROOM_W / 2.0, ROOM_H / 2.0)  # punto de la sala que mira la cámara
+
+var build_name := "velocidad"
+var build: Dictionary = {}
+var hp := 0.0
+var mana := 0.0
+var dashes_left := 0
+var dash_recharge := 0.0
+var dash_left_time := 0.0
+var dash_dir := Vector2.RIGHT
+var last_dir := Vector2(1, 1).normalized()
+var z := 0.0              # altura sobre el suelo en píxeles (salto / levitar)
+var vz := 0.0
+var fly_locked := false   # al agotar el maná hay que soltar Espacio para volver a levitar
 
 
 func _ready() -> void:
 	rng.randomize()
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST  # pixel art nítido
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	hud.position = Vector2(16, 16)
 	hud.add_theme_font_size_override("font_size", 20)
 	layer.add_child(hud)
+	_set_build(build_name)
 	_new_floor()
+
+
+func _set_build(n: String) -> void:
+	build_name = n
+	build = Stats.BUILDS[n]
+	hp = build.max_hp
+	mana = build.max_mana
+	dashes_left = build.dashes
+	dash_recharge = 0.0
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	var idx: int = event.physical_keycode - KEY_1
+	if idx >= 0 and idx < Stats.ORDER.size():
+		_set_build(Stats.ORDER[idx])
+	elif event.physical_keycode == KEY_SHIFT and dashes_left > 0 and dash_left_time <= 0.0:
+		dashes_left -= 1
+		dash_dir = last_dir
+		dash_left_time = Stats.DASH_TIME
+	elif event.physical_keycode == KEY_SPACE and build.can_jump and z == 0.0:
+		vz = Stats.JUMP_VELOCITY
 
 
 func _new_floor() -> void:
@@ -39,6 +86,7 @@ func _new_floor() -> void:
 func _enter_room(cell: Vector2i, at: Vector2) -> void:
 	room = cell
 	player = at
+	cam = at
 	dungeon.rooms[room].visited = true
 	_update_hud()
 
@@ -50,7 +98,17 @@ func _update_hud() -> void:
 		text += "   CHOQUE PENDIENTE: " + ", ".join(PackedStringArray(types))
 	elif types.size() == 1:
 		text += "   Especial: " + types[0]
-	hud.text = text + "\nWASD / flechas para moverte"
+	text += "\n\n[%s]  Vida %d   Daño %d   Vel %.1f   Dash %d/%d" % [
+		build_name.to_upper(), hp, build.damage, build.speed, dashes_left, build.dashes]
+	if build.can_fly:
+		text += "   Maná %d/%d" % [mana, build.max_mana]
+	text += "\n1 Velocidad  2 Fuerza  3 Defensa  4 Magia"
+	text += "\nWASD mover   Shift dash"
+	if build.can_jump:
+		text += "   Espacio saltar"
+	if build.can_fly:
+		text += "   Espacio (mantener) levitar"
+	hud.text = text
 
 
 func _process(delta: float) -> void:
@@ -62,11 +120,45 @@ func _process(delta: float) -> void:
 	# El input es en pantalla; lo pasamos a la cuadrícula para que "arriba" se vea arriba.
 	var grid_dir := Vector2(input.x / TILE_W + input.y / TILE_H, input.y / TILE_H - input.x / TILE_W)
 	if grid_dir != Vector2.ZERO:
-		player += grid_dir.normalized() * input.length() * SPEED * delta
+		last_dir = grid_dir.normalized()
+		player += last_dir * input.length() * build.speed * delta
+	_update_abilities(delta)
 	_handle_doors_and_walls()
 	_check_stairs()
-	position = get_viewport_rect().size / 2.0 - iso(Vector2(ROOM_W / 2.0, ROOM_H / 2.0))
+	cam = cam.lerp(player, minf(1.0, 8.0 * delta))
+	scale = Vector2(ZOOM, ZOOM)
+	position = get_viewport_rect().size / 2.0 - iso(cam) * ZOOM
+	_update_hud()
 	queue_redraw()
+
+
+func _update_abilities(delta: float) -> void:
+	# Dash
+	if dash_left_time > 0.0:
+		player += dash_dir * Stats.DASH_SPEED * delta
+		dash_left_time -= delta
+	if dashes_left < build.dashes:
+		dash_recharge += delta
+		if dash_recharge >= Stats.DASH_RECHARGE:
+			dashes_left += 1
+			dash_recharge = 0.0
+	# Levitar (magia) gasta maná; al agotarse cae. El maná solo se recupera en el suelo.
+	var holding := Input.is_physical_key_pressed(KEY_SPACE)
+	if not holding:
+		fly_locked = false
+	if build.can_fly and holding and not fly_locked:
+		mana = maxf(0.0, mana - Stats.MANA_DRAIN * delta)
+		fly_locked = mana == 0.0
+		z = move_toward(z, Stats.FLY_HEIGHT, 120.0 * delta)
+		vz = 0.0
+		return
+	if z == 0.0:
+		mana = minf(build.max_mana, mana + Stats.MANA_REGEN * delta)
+	# Salto (velocidad) y caída
+	vz -= Stats.GRAVITY * delta
+	z = maxf(0.0, z + vz * delta)
+	if z == 0.0:
+		vz = 0.0
 
 
 func _handle_doors_and_walls() -> void:
@@ -132,8 +224,11 @@ func _draw() -> void:
 	objects.sort_custom(func(a, b): return a.pos.x + a.pos.y < b.pos.x + b.pos.y)
 	for o in objects:
 		if o.kind == "player":
-			draw_colored_polygon(_ellipse(iso(o.pos), 12, 6), Color(0, 0, 0, 0.35))
-			_draw_prism(o.pos, 0.25, 40, Color(0.95, 0.75, 0.3))
+			var shrink := 1.0 / (1.0 + z / 40.0)  # la sombra se achica al subir
+			draw_colored_polygon(_ellipse(iso(o.pos), 12 * shrink, 6 * shrink), Color(0, 0, 0, 0.35))
+			var tex: Texture2D = SPRITES[build_name]
+			# Los pies del sprite (32x48) quedan sobre la posición del jugador.
+			draw_texture(tex, iso(o.pos) - Vector2(tex.get_width() / 2.0, tex.get_height() - 2) - Vector2(0, z))
 		else:
 			for i in 3:
 				_draw_prism(o.pos + Vector2(0.2, 0.2) * (1 - i), 0.6 - i * 0.15, 10 + i * 10, Color(0.75, 0.75, 0.8))
@@ -159,12 +254,13 @@ func _draw_wall(a: Vector2, b: Vector2, h: float, color: Color) -> void:
 
 
 # Caja vista en isométrico: dos caras laterales y la tapa.
-func _draw_prism(center: Vector2, half: float, h: float, color: Color) -> void:
+func _draw_prism(center: Vector2, half: float, h: float, color: Color, lift := 0.0) -> void:
 	var up := Vector2(0, -h)
-	var l := iso(center + Vector2(-half, half))
-	var f := iso(center + Vector2(half, half))
-	var r := iso(center + Vector2(half, -half))
-	var back := iso(center + Vector2(-half, -half))
+	var off := Vector2(0, -lift)
+	var l := iso(center + Vector2(-half, half)) + off
+	var f := iso(center + Vector2(half, half)) + off
+	var r := iso(center + Vector2(half, -half)) + off
+	var back := iso(center + Vector2(-half, -half)) + off
 	draw_colored_polygon(PackedVector2Array([l, f, f + up, l + up]), color.darkened(0.25))
 	draw_colored_polygon(PackedVector2Array([f, r, r + up, f + up]), color.darkened(0.45))
 	draw_colored_polygon(PackedVector2Array([back + up, r + up, f + up, l + up]), color)
@@ -179,7 +275,7 @@ func _ellipse(c: Vector2, rx: float, ry: float) -> PackedVector2Array:
 
 
 func _draw_minimap() -> void:
-	draw_set_transform(-position)  # coordenadas de pantalla
+	draw_set_transform(-position / ZOOM, 0.0, Vector2.ONE / ZOOM)  # coordenadas de pantalla
 	var size := 14.0
 	var origin := Vector2(get_viewport_rect().size.x - 120, 80)
 	for cell in dungeon.rooms:
