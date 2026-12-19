@@ -14,13 +14,14 @@ const SPRITES := {
 }
 # Cada sprite es una hoja de cuadros de 32x48 (ver art/generar_protagonista.py):
 # filas = vistas mirando a la derecha, columnas = cuadros de animación.
-const FRAME_SIZE := Vector2(32, 48)
+const FRAME_SIZE := Vector2(48, 48)
 const ANIMS := {
-	"quieto": {"frames": [0, 1, 2, 3], "fps": 3.0, "loop": true},
-	"caminar": {"frames": [4, 5, 6, 7, 8, 9], "fps": 10.0, "loop": true},
-	"salto": {"frames": [10, 11, 12], "fps": 6.0, "loop": false},
-	"dash": {"frames": [13, 14], "fps": 12.0, "loop": false},
-	"levitar": {"frames": [15, 16, 17, 18], "fps": 6.0, "loop": true},
+	"quieto": {"frames": [0, 1, 2, 3, 4, 5], "fps": 4.0, "loop": true},
+	"caminar": {"frames": [6, 7, 8, 9, 10, 11, 12, 13], "fps": 12.0, "loop": true},
+	"salto": {"frames": [14, 15, 16], "fps": 6.0, "loop": false},
+	"dash": {"frames": [17, 18, 19], "fps": 15.0, "loop": false},
+	"levitar": {"frames": [20, 21, 22, 23], "fps": 6.0, "loop": true},
+	"atacar": {"frames": [24, 25, 26, 27, 28, 29], "fps": 14.0, "loop": false},
 }
 # 8 direcciones en pantalla (0 = derecha, en sentido horario) -> [fila de la hoja, espejo]
 const DIR_ROWS := [[2, false], [1, false], [0, false], [1, true], [2, true], [3, true], [4, false], [3, false]]
@@ -57,6 +58,9 @@ var moving := false
 var flying := false
 var facing := Vector2.DOWN  # última dirección en pantalla
 var anim_name := "quieto"
+var attack_left := 0.0     # segundos que quedan de la animación de ataque
+var momentum := 0.0        # impulso de velocidad, de 0 a 1
+var bolt_rng := RandomNumberGenerator.new()
 var fly_locked := false   # al agotar el maná hay que soltar Espacio para volver a levitar
 
 
@@ -93,7 +97,25 @@ func _unhandled_input(event: InputEvent) -> void:
 		dash_left_time = Stats.DASH_TIME
 	elif event.physical_keycode == KEY_SPACE and build.can_jump and z == 0.0:
 		vz = Stats.JUMP_VELOCITY
+	elif event.physical_keycode == KEY_J:
+		_attack()
 
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		_attack()
+
+
+func _attack() -> void:
+	if attack_left <= 0.0:
+		var a: Dictionary = ANIMS.atacar
+		attack_left = a.frames.size() / a.fps
+
+
+# Aún no hay enemigos; cuando los haya, llamar a esto al recibir un golpe.
+func take_damage(amount: float) -> void:
+	hp = maxf(0.0, hp - amount)
+	momentum = 0.0
 
 func _new_floor() -> void:
 	dungeon = Dungeon.generate(rng, mini(6 + floor_num / 5, 20))
@@ -119,8 +141,10 @@ func _update_hud() -> void:
 		build_name.to_upper(), hp, build.damage, build.speed, dashes_left, build.dashes]
 	if build.can_fly:
 		text += "   Maná %d/%d" % [mana, build.max_mana]
+	if build_name == "velocidad":
+		text += "   Impulso x%.1f" % (1.0 + Stats.MOMENTUM_BONUS * momentum)
 	text += "\n1 Velocidad  2 Fuerza  3 Defensa  4 Magia"
-	text += "\nWASD mover   Shift dash"
+	text += "\nWASD mover   Shift dash   J / clic atacar"
 	if build.can_jump:
 		text += "   Espacio saltar"
 	if build.can_fly:
@@ -142,7 +166,13 @@ func _process(delta: float) -> void:
 		facing = input
 	if moving:
 		last_dir = grid_dir.normalized()
-		player += last_dir * input.length() * build.speed * delta
+		player += last_dir * input.length() * build.speed * (1.0 + Stats.MOMENTUM_BONUS * momentum) * delta
+	# El impulso solo sube con velocidad y mientras se mueve; al parar se pierde rápido.
+	if moving and build_name == "velocidad":
+		momentum = minf(1.0, momentum + delta / Stats.MOMENTUM_TIME)
+	else:
+		momentum = maxf(0.0, momentum - delta * 2.0)
+	attack_left = maxf(0.0, attack_left - delta)
 	_update_abilities(delta)
 	var new_anim := _anim_name()
 	if new_anim != anim_name:  # cada animación empieza desde su primer cuadro
@@ -257,6 +287,8 @@ func _draw() -> void:
 				for i in [2, 1]:
 					_draw_hero(feet - iso(dash_dir * 0.35 * i), Color(1, 1, 1, 0.25))
 			_draw_hero(feet, Color.WHITE)
+			if build_name == "velocidad":
+				_draw_bolts(feet)
 		else:
 			for i in 3:
 				_draw_prism(o.pos + Vector2(0.2, 0.2) * (1 - i), 0.6 - i * 0.15, 10 + i * 10, Color(0.75, 0.75, 0.8))
@@ -273,6 +305,8 @@ func _draw() -> void:
 
 
 func _anim_name() -> String:
+	if attack_left > 0.0:
+		return "atacar"
 	if dash_left_time > 0.0:
 		return "dash"
 	if flying or (build.can_fly and z > 0.0):
@@ -286,7 +320,8 @@ func _anim_name() -> String:
 func _draw_hero(feet: Vector2, tint: Color) -> void:
 	var anim: Dictionary = ANIMS[anim_name]
 	var frames: Array = anim.frames
-	var i := int(anim_time * anim.fps)
+	var fps: float = anim.fps * (1.0 + momentum if anim_name == "caminar" else 1.0)
+	var i := int(anim_time * fps)
 	var frame: int = frames[i % frames.size()] if anim.loop else frames[mini(i, frames.size() - 1)]
 	var dir: int = posmod(roundi(facing.angle() / (PI / 4.0)), 8)
 	var row: int = DIR_ROWS[dir][0]
@@ -294,6 +329,21 @@ func _draw_hero(feet: Vector2, tint: Color) -> void:
 	draw_set_transform(feet, 0.0, Vector2(-1 if DIR_ROWS[dir][1] else 1, 1))
 	draw_texture_rect_region(SPRITES[build_name], Rect2(Vector2(-FRAME_SIZE.x / 2, 2 - FRAME_SIZE.y), FRAME_SIZE), src, tint)
 	draw_set_transform(Vector2.ZERO)
+
+
+# Rayos pequeños alrededor del personaje: más y más brillantes con el impulso.
+func _draw_bolts(feet: Vector2) -> void:
+	bolt_rng.seed = int(Time.get_ticks_msec() / 70)  # cambian de forma unas 14 veces por segundo
+	var count := 1 + int(momentum * 6.0)
+	var alpha := 0.35 + 0.65 * momentum
+	for b in count:
+		var p := feet + Vector2(bolt_rng.randf_range(-11, 11), -bolt_rng.randf_range(3, 40))
+		var pts := PackedVector2Array([p])
+		for s in bolt_rng.randi_range(2, 4):
+			p += Vector2(bolt_rng.randf_range(-2.5, 2.5), bolt_rng.randf_range(1.0, 2.5))
+			pts.append(p)
+		draw_polyline(pts, Color(0.35, 0.8, 1.0, alpha * 0.5), 2.0)
+		draw_polyline(pts, Color(1.0, 0.97, 0.6, alpha), 1.0)
 
 
 func _quad(a: Vector2, b: Vector2, c: Vector2, d: Vector2) -> PackedVector2Array:

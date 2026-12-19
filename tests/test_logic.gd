@@ -29,5 +29,6 @@ func _init() -> void:
 	for n in Stats.ORDER:
 		assert(b[n].can_jump == (n == "velocidad"))
 		assert(b[n].can_fly == (n == "magia"))
+	assert(Stats.MOMENTUM_BONUS > 0.0 and Stats.MOMENTUM_TIME > 0.0)
 	print("OK: todas las pruebas pasaron")
 	quit()
