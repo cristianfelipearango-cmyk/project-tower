@@ -58,7 +58,8 @@ var vz := 0.0
 var anim_time := 0.0
 var moving := false
 var flying := false
-var facing := Vector2.DOWN  # última dirección en pantalla
+var facing := Vector2.DOWN  # hacia dónde mira en pantalla (sigue al mouse)
+var aim_dir := Vector2(1, 1).normalized()  # hacia dónde apunta en la cuadrícula (hacia el mouse)
 var anim_name := "quieto"
 var attack_left := 0.0     # segundos que quedan de la animación de ataque
 var momentum := 0.0        # impulso de velocidad, de 0 a 1
@@ -125,7 +126,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.physical_keycode == KEY_SHIFT and dashes_left > 0 and dash_left_time <= 0.0:
 		dashes_left -= 1
 		dash_age = 0.0
-		dash_dir = last_dir
+		dash_dir = last_dir if moving else aim_dir
 		dash_left_time = Stats.DASH_TIME
 	elif event.physical_keycode == KEY_SPACE and build.can_jump and z == 0.0:
 		vz = Stats.JUMP_VELOCITY
@@ -198,12 +199,12 @@ func _apply_hit(h: Dictionary) -> void:
 	var dmg: float = build.damage * h.mult * (Combat.COUNTER_MULT if counter else 1.0)
 	if build_name == "magia" and mana >= style.orb_cost:
 		mana -= style.orb_cost
-		orbs.append({"pos": player, "vel": last_dir * style.orb_speed, "life": 1.2, "dmg": dmg, "counter": counter})
+		orbs.append({"pos": player, "vel": aim_dir * style.orb_speed, "life": 1.2, "dmg": dmg, "counter": counter})
 		counter = false
 		return
 	var hit_any := false
 	for e in enemies:
-		if e.hp > 0.0 and Combat.in_arc(player, last_dir, e.pos, h.reach + 0.3 * (e.data.size - 1.0), h.arc):
+		if e.hp > 0.0 and Combat.in_arc(player, aim_dir, e.pos, h.reach + 0.3 * (e.data.size - 1.0), h.arc):
 			_damage_enemy(e, dmg, h.push, e.pos - player)
 			hit_any = true
 	if hit_any:
@@ -440,8 +441,14 @@ func _process(delta: float) -> void:
 	var grid_dir := Vector2(input.x / TILE_W + input.y / TILE_H, input.y / TILE_H - input.x / TILE_W)
 	anim_time += delta
 	moving = grid_dir != Vector2.ZERO
-	if input != Vector2.ZERO:
-		facing = input
+	# El personaje mira y ataca hacia el mouse; WASD solo mueve.
+	var mouse := get_local_mouse_position()
+	var to_mouse := mouse - (iso(player) - Vector2(0, 20 + z))
+	if to_mouse.length() > 2.0:
+		facing = to_mouse
+	var mouse_grid := Vector2(mouse.x / TILE_W + mouse.y / TILE_H, mouse.y / TILE_H - mouse.x / TILE_W)
+	if mouse_grid.distance_to(player) > 0.05:
+		aim_dir = (mouse_grid - player).normalized()
 	if moving:
 		last_dir = grid_dir.normalized()
 		player += last_dir * input.length() * build.speed * (1.0 + Stats.MOMENTUM_BONUS * momentum) * delta

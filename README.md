@@ -11,6 +11,7 @@ Juego para PC de subir una torre de 100 pisos. 2D con vista isométrica y explor
 ## Controles
 
 - **WASD** o **flechas**: moverse.
+- **Mouse**: el personaje mira y ataca hacia donde apuntas.
 - **1 2 3 4**: cambiar de estilo (velocidad, fuerza, defensa, magia).
 - **Shift**: dash (velocidad tiene 2, fuerza y magia 1, defensa ninguno).
 - **J** o **clic izquierdo**: atacar. Pulsa a ritmo para encadenar el combo (Velocidad 4 golpes, Fuerza 3 pesados, Defensa 2, Magia lanza orbes con maná).
